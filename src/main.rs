@@ -5,8 +5,12 @@
 // Unveränderte Kopie aus dem Plugin rust-app-umgebung, Datei references/umgebung.rs
 mod umgebung;
 
+mod einstellungen;
 mod fenster;
 mod media;
+mod symbol;
+#[cfg(windows)]
+mod system;
 #[cfg(windows)]
 mod tray;
 
@@ -40,19 +44,24 @@ struct Overlay {
     /// Symbol im Infobereich, ersetzt den Eintrag in der Taskleiste
     #[cfg(windows)]
     tray: Option<tray::Tray>,
+    /// Unsichtbarer Start: eframe zeigt das Fenster nach dem ersten Bild, im zweiten wird es wieder versteckt
+    #[cfg(windows)]
+    verstecken_in: u8,
 }
 
 impl Overlay {
-    fn new(cc: &eframe::CreationContext<'_>) -> Overlay {
+    fn new(cc: &eframe::CreationContext<'_>, #[cfg(windows)] start: tray::Start) -> Overlay {
         let eingebettet = umgebung::eingebettet();
         let akzent = theme::accent(None);
         #[cfg(windows)]
         let fenster = if eingebettet { None } else { hwnd(cc).map(fenster::Fenster::neu) };
+        #[cfg(windows)]
+        let versteckt = start.versteckt;
         // Das Fenster ist hier noch unsichtbar: jetzt als Werkzeugfenster markieren, dann erscheint es nie in der Taskleiste
         #[cfg(windows)]
         let tray = fenster.as_ref().and_then(|f| {
             fenster::werkzeugfenster(f.handle());
-            tray::Tray::starten(f.handle(), &cc.egui_ctx, APP_NAME, akzent)
+            tray::starten(f.handle(), &cc.egui_ctx, APP_NAME, akzent, start)
         });
         Overlay {
             medien: Medien::starten(cc.egui_ctx.clone()),
@@ -62,8 +71,19 @@ impl Overlay {
             #[cfg(windows)]
             fenster,
             #[cfg(windows)]
+            verstecken_in: if versteckt && tray.is_some() { 2 } else { 0 },
+            #[cfg(windows)]
             tray,
         }
+    }
+
+    /// Ist das Overlay gerade zu sehen? Versteckt malt eframe weiter, wenn man es bittet.
+    fn sichtbar(&self) -> bool {
+        #[cfg(windows)]
+        if let Some(f) = &self.fenster {
+            return fenster::ist_sichtbar(f.handle());
+        }
+        true
     }
 
     /// Ziehen verschiebt das Fenster, an den Rändern ändert es die Größe
@@ -276,6 +296,15 @@ impl Overlay {
 
 impl eframe::App for Overlay {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        #[cfg(windows)]
+        if self.verstecken_in > 0 {
+            self.verstecken_in -= 1;
+            match (self.verstecken_in, &self.fenster) {
+                (0, Some(f)) => tray::sichtbar(f.handle(), false),
+                _ => ui.ctx().request_repaint(),
+            }
+        }
+
         let w = self.medien.jetzt();
         self.cover_aktualisieren(ui.ctx(), w.as_ref());
 
@@ -289,7 +318,7 @@ impl eframe::App for Overlay {
         });
 
         // Beim Abspielen Zeit und Balken weiterlaufen lassen
-        if w.as_ref().is_some_and(|w| w.spielt) {
+        if w.as_ref().is_some_and(|w| w.spielt) && self.sichtbar() {
             ui.ctx().request_repaint_after(Duration::from_millis(250));
         }
     }
@@ -402,18 +431,38 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_resizable(cfg!(not(windows)))
             .with_maximize_button(false)
+            .with_minimize_button(false)
             .with_window_level(egui::WindowLevel::AlwaysOnTop)
             // Unter Windows nur im Infobereich, nicht in der Taskleiste
             .with_taskbar(cfg!(not(windows)));
     }
+    // Aus dem Autostart: unsichtbar starten, wenn das Overlay YouTube Music folgt
+    #[cfg(windows)]
+    let hintergrund = std::env::args().any(|a| a == system::HINTERGRUND);
+    #[cfg(windows)]
+    let start = {
+        let einstellungen = einstellungen::Einstellungen::laden();
+        let versteckt = hintergrund && einstellungen.mit_youtube_music;
+        tray::Start { einstellungen, versteckt }
+    };
     // Läuft es schon, dessen Fenster zeigen statt ein zweites Overlay zu öffnen
     #[cfg(windows)]
-    if !umgebung::eingebettet() && !fenster::erste_instanz(APP_NAME) {
+    if !umgebung::eingebettet() && !fenster::erste_instanz(APP_NAME, !hintergrund) {
         return Ok(());
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Statt eframe::run_native: allein gleich, in der Umgebung als Tab
-    umgebung::run_native(APP_NAME, options, Box::new(|cc| Ok(Box::new(Overlay::new(cc)))))
+    umgebung::run_native(
+        APP_NAME,
+        options,
+        Box::new(|cc| {
+            Ok(Box::new(Overlay::new(
+                cc,
+                #[cfg(windows)]
+                start,
+            )))
+        }),
+    )
 }
 
 #[cfg(test)]

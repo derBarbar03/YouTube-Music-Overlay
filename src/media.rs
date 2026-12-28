@@ -133,8 +133,7 @@ mod quelle {
     use windows::Storage::Streams::DataReader;
     use windows::Win32::System::WinRT::{RoInitialize, RO_INIT_MULTITHREADED};
 
-    /// App-ID der YouTube-Music-PWA in Chrome und Edge, steckt in der AppUserModelId der Sitzung
-    const YTM_APP_ID: &str = "cinhimbnkkaeohfgghhklpknlkffjgod";
+    use crate::system::YTM_APP_ID;
     /// Abstand Windows-Zeit 1601 zu Unix-Zeit 1970 in 100-ns-Schritten
     const EPOCHE_1601: i64 = 116_444_736_000_000_000;
 

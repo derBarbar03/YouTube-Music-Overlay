@@ -138,15 +138,17 @@ mod win {
         let _ = unsafe { PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
     }
 
-    /// Läuft das Overlay schon? Dann dessen Fenster zeigen und `false` liefern.
-    pub fn erste_instanz(titel: &str) -> bool {
+    /// Läuft das Overlay schon? Dann `false`, und mit `zeigen` dessen Fenster einblenden.
+    pub fn erste_instanz(titel: &str, zeigen_falls_offen: bool) -> bool {
         let name = HSTRING::from(format!("Local\\{}", titel.replace(' ', "")));
         // Der Griff wird nie geschlossen, der Mutex lebt so lange wie der Prozess
         if unsafe { CreateMutexW(None, false, &name) }.is_err() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
             return true;
         }
-        if let Ok(h) = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(titel)) } {
-            zeigen(h.0 as isize, true);
+        if zeigen_falls_offen {
+            if let Ok(h) = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(titel)) } {
+                zeigen(h.0 as isize, true);
+            }
         }
         false
     }
