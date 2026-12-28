@@ -5,6 +5,7 @@
 // Unveränderte Kopie aus dem Plugin rust-app-umgebung, Datei references/umgebung.rs
 mod umgebung;
 
+mod fenster;
 mod media;
 
 use eframe::egui::{
@@ -22,6 +23,8 @@ const RAND: f32 = 6.0;
 const ECKE: f32 = 14.0;
 /// Größe des Schließen-Knopfs
 const KNOPF: f32 = 18.0;
+/// Kleinste Fenstergröße in Punkten
+const MIN_GROESSE: [f32; 2] = [200.0, 56.0];
 
 struct Overlay {
     medien: Medien,
@@ -29,20 +32,26 @@ struct Overlay {
     cover: Option<(u64, TextureHandle)>,
     /// In der App-Umgebung als Tab: Fenster gehört der Umgebung, kein Ziehen, keine Größe, kein Schließen
     eingebettet: bool,
+    /// Eigenes Verschieben und Größe ändern, ohne Andocken und Maximieren durch Windows
+    #[cfg(windows)]
+    fenster: Option<fenster::Fenster>,
 }
 
 impl Overlay {
     fn new(cc: &eframe::CreationContext<'_>) -> Overlay {
+        let eingebettet = umgebung::eingebettet();
         Overlay {
             medien: Medien::starten(cc.egui_ctx.clone()),
             akzent: theme::accent(None),
             cover: None,
-            eingebettet: umgebung::eingebettet(),
+            eingebettet,
+            #[cfg(windows)]
+            fenster: if eingebettet { None } else { hwnd(cc).map(fenster::Fenster::neu) },
         }
     }
 
     /// Ziehen verschiebt das Fenster, an den Rändern ändert es die Größe
-    fn fenster_bedienen(&self, ui: &mut egui::Ui, fenster: Rect) {
+    fn fenster_bedienen(&mut self, ui: &mut egui::Ui, fenster: Rect) {
         let resp = ui.interact(fenster, ui.scope_id().with("fenster"), Sense::click_and_drag());
         let zeiger = ui.ctx().pointer_hover_pos();
         if resp.hovered() {
@@ -50,6 +59,29 @@ impl Overlay {
                 ui.ctx().set_cursor_icon(zeiger_fuer(r));
             }
         }
+
+        #[cfg(windows)]
+        if let Some(f) = self.fenster.as_mut() {
+            if resp.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                let start = ui.input(|i| i.pointer.press_origin()).or(zeiger);
+                f.beginnen(start.and_then(|p| richtung(fenster, p)).map_or(fenster::Art::Verschieben, fenster::Art::Groesse));
+            }
+            match f.art() {
+                Some(art) if ui.input(|i| i.pointer.primary_down()) => {
+                    if let fenster::Art::Groesse(r) = art {
+                        ui.ctx().set_cursor_icon(zeiger_fuer(r));
+                    }
+                    let ppp = ui.ctx().pixels_per_point();
+                    f.fortsetzen(((MIN_GROESSE[0] * ppp).round() as i32, (MIN_GROESSE[1] * ppp).round() as i32));
+                    ui.ctx().request_repaint();
+                }
+                Some(_) => f.beenden(),
+                None => f.einpassen(),
+            }
+            return;
+        }
+
+        // Ohne eigenes Fenster-Handle, etwa unter Linux: über die Fensterverwaltung
         if resp.drag_started_by(egui::PointerButton::Primary) {
             let start = ui.input(|i| i.pointer.press_origin()).or(zeiger);
             let befehl = match start.and_then(|p| richtung(fenster, p)) {
@@ -328,11 +360,27 @@ fn zeiger_fuer(r: ResizeDirection) -> CursorIcon {
     }
 }
 
+/// Fenster-Handle für das eigene Verschieben
+#[cfg(windows)]
+fn hwnd(cc: &eframe::CreationContext<'_>) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    match cc.window_handle().ok()?.as_raw() {
+        RawWindowHandle::Win32(h) => Some(h.hwnd.get()),
+        _ => None,
+    }
+}
+
 fn main() -> eframe::Result {
-    let mut viewport = egui::ViewportBuilder::default().with_title(APP_NAME).with_inner_size([380.0, 110.0]).with_min_inner_size([200.0, 56.0]);
+    let mut viewport = egui::ViewportBuilder::default().with_title(APP_NAME).with_inner_size([380.0, 110.0]).with_min_inner_size(MIN_GROESSE);
     if !umgebung::eingebettet() {
-        // Allein gestartet: rahmenloses Overlay, immer im Vordergrund, Größe frei
-        viewport = viewport.with_decorations(false).with_resizable(true).with_window_level(egui::WindowLevel::AlwaysOnTop);
+        // Allein gestartet: rahmenloses Overlay, immer im Vordergrund.
+        // Unter Windows nicht "resizable" und ohne Maximieren: Größe und Position regelt das Overlay selbst,
+        // so kann Windows es weder andocken noch auf Vollbild ziehen.
+        viewport = viewport
+            .with_decorations(false)
+            .with_resizable(cfg!(not(windows)))
+            .with_maximize_button(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop);
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Statt eframe::run_native: allein gleich, in der Umgebung als Tab

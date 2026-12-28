@@ -2,7 +2,7 @@
 
 Kleines Fenster, immer im Vordergrund, das das aktuelle Lied der YouTube-Music-App zeigt: Cover, Titel, Künstler · Album, Zeit und Fortschritt.
 
-- **Verschieben**: irgendwo ins Fenster klicken und ziehen
+- **Verschieben**: irgendwo ins Fenster klicken und ziehen. Kein Andocken, kein Vollbild, das Fenster bleibt ganz auf dem Bildschirm und springt an nahe Ränder
 - **Größe**: an Rändern oder Ecken ziehen, der Inhalt skaliert mit
 - **Steuerung**: Maus über das Cover, dann Zurück, Wiedergabe/Pause, Weiter
 - **Schließen**: × oben rechts, erscheint bei Hover

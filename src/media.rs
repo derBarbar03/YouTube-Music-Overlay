@@ -2,7 +2,7 @@
 //!
 //! Chrome und Edge melden jede Wiedergabe mit Media Session an Windows, auch die
 //! installierte YouTube-Music-App. Ein Hintergrund-Thread fragt den Stand alle
-//! 500 ms ab und nimmt Befehle wie Wiedergabe/Pause entgegen.
+//! 300 ms ab und nimmt Befehle wie Wiedergabe/Pause entgegen.
 
 use eframe::egui::{self, ColorImage};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -10,7 +10,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// So oft wird der Stand abgefragt
-const TAKT: Duration = Duration::from_millis(500);
+const TAKT: Duration = Duration::from_millis(300);
 
 #[derive(Clone)]
 pub struct Wiedergabe {
@@ -139,8 +139,10 @@ mod quelle {
     const EPOCHE_1601: i64 = 116_444_736_000_000_000;
 
     struct CoverStand {
-        schluessel: String,
-        versuche: u32,
+        /// Prüfsumme der Bilddaten des angezeigten Covers
+        pruefsumme: u64,
+        /// Abfragen in Folge ohne Bild
+        fehler: u32,
         cover: Option<Cover>,
     }
 
@@ -150,7 +152,7 @@ mod quelle {
             let _ = RoInitialize(RO_INIT_MULTITHREADED);
         }
         let mut verwaltung: Option<Verwaltung> = None;
-        let mut cover = CoverStand { schluessel: String::new(), versuche: 0, cover: None };
+        let mut cover = CoverStand { pruefsumme: 0, fehler: 0, cover: None };
         let mut naechste_id = 1u64;
         let mut befehl: Option<Befehl> = None;
         loop {
@@ -209,16 +211,27 @@ mod quelle {
         let album = props.AlbumTitle().map(|h| h.to_string_lossy()).unwrap_or_default();
         let spielt = s.GetPlaybackInfo().and_then(|i| i.PlaybackStatus()).map(|st| st == Status::Playing).unwrap_or(false);
 
-        // Cover nur bei neuem Lied holen. Chrome liefert es oft erst kurz nach dem Titel, daher einige Versuche.
-        let schluessel = format!("{titel}\u{1}{kuenstler}\u{1}{album}");
-        if schluessel != cover.schluessel {
-            *cover = CoverStand { schluessel, versuche: 0, cover: None };
-        }
-        if cover.cover.is_none() && cover.versuche < 20 {
-            cover.versuche += 1;
-            if let Some(bild) = cover_lesen(&props) {
-                cover.cover = Some(Cover { id: *naechste_id, bild: Arc::new(bild) });
-                *naechste_id += 1;
+        // Cover bei jeder Abfrage lesen, neu dekodiert wird nur bei anderen Daten.
+        // Chrome meldet oft zuerst den neuen Titel und tauscht das Bild erst danach.
+        match cover_daten(&props) {
+            Some(daten) => {
+                cover.fehler = 0;
+                let summe = pruefsumme(&daten);
+                if summe != cover.pruefsumme {
+                    if let Some(bild) = bild_lesen(&daten) {
+                        cover.pruefsumme = summe;
+                        cover.cover = Some(Cover { id: *naechste_id, bild: Arc::new(bild) });
+                        *naechste_id += 1;
+                    }
+                }
+            }
+            None => {
+                // Lied ohne Cover: altes Bild nach etwa einer Sekunde entfernen
+                cover.fehler += 1;
+                if cover.fehler >= 4 {
+                    cover.pruefsumme = 0;
+                    cover.cover = None;
+                }
             }
         }
 
@@ -226,14 +239,21 @@ mod quelle {
         Some(Wiedergabe { titel, kuenstler, album, spielt, position, dauer, stand: Instant::now(), cover: cover.cover.clone() })
     }
 
-    fn cover_lesen(props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<ColorImage> {
+    fn cover_daten(props: &windows::Media::Control::GlobalSystemMediaTransportControlsSessionMediaProperties) -> Option<Vec<u8>> {
         let strom = props.Thumbnail().ok()?.OpenReadAsync().ok()?.join().ok()?;
         let groesse = u32::try_from(strom.Size().ok()?).ok().filter(|g| *g > 0)?;
         let leser = DataReader::CreateDataReader(&strom).ok()?;
         let geladen = leser.LoadAsync(groesse).ok()?.join().ok()?;
         let mut daten = vec![0u8; geladen as usize];
         leser.ReadBytes(&mut daten).ok()?;
-        bild_lesen(&daten)
+        Some(daten)
+    }
+
+    fn pruefsumme(daten: &[u8]) -> u64 {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        daten.hash(&mut h);
+        h.finish()
     }
 
     /// Position und Länge. Windows meldet die Position zum Zeitpunkt der letzten Aktualisierung,
