@@ -7,6 +7,8 @@ mod umgebung;
 
 mod fenster;
 mod media;
+#[cfg(windows)]
+mod tray;
 
 use eframe::egui::{
     self, pos2, text::LayoutJob, vec2, Align2, Color32, CornerRadius, CursorIcon, FontId, Pos2, Rect, ResizeDirection, Sense, Shape, Stroke,
@@ -35,18 +37,32 @@ struct Overlay {
     /// Eigenes Verschieben und Größe ändern, ohne Andocken und Maximieren durch Windows
     #[cfg(windows)]
     fenster: Option<fenster::Fenster>,
+    /// Symbol im Infobereich, ersetzt den Eintrag in der Taskleiste
+    #[cfg(windows)]
+    tray: Option<tray::Tray>,
 }
 
 impl Overlay {
     fn new(cc: &eframe::CreationContext<'_>) -> Overlay {
         let eingebettet = umgebung::eingebettet();
+        let akzent = theme::accent(None);
+        #[cfg(windows)]
+        let fenster = if eingebettet { None } else { hwnd(cc).map(fenster::Fenster::neu) };
+        // Das Fenster ist hier noch unsichtbar: jetzt als Werkzeugfenster markieren, dann erscheint es nie in der Taskleiste
+        #[cfg(windows)]
+        let tray = fenster.as_ref().and_then(|f| {
+            fenster::werkzeugfenster(f.handle());
+            tray::Tray::starten(f.handle(), &cc.egui_ctx, APP_NAME, akzent)
+        });
         Overlay {
             medien: Medien::starten(cc.egui_ctx.clone()),
-            akzent: theme::accent(None),
+            akzent,
             cover: None,
             eingebettet,
             #[cfg(windows)]
-            fenster: if eingebettet { None } else { hwnd(cc).map(fenster::Fenster::neu) },
+            fenster,
+            #[cfg(windows)]
+            tray,
         }
     }
 
@@ -247,6 +263,12 @@ impl Overlay {
         p.line_segment([c + vec2(-d, -d), c + vec2(d, d)], strich);
         p.line_segment([c + vec2(-d, d), c + vec2(d, -d)], strich);
         if resp.clicked() {
+            // Mit Tray-Symbol nur ausblenden, Beenden geht über das Menü am Symbol
+            #[cfg(windows)]
+            if let (Some(f), Some(_)) = (&self.fenster, &self.tray) {
+                tray::sichtbar(f.handle(), false);
+                return;
+            }
             ui.ctx().send_viewport_cmd(ViewportCommand::Close);
         }
     }
@@ -380,7 +402,14 @@ fn main() -> eframe::Result {
             .with_decorations(false)
             .with_resizable(cfg!(not(windows)))
             .with_maximize_button(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop);
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            // Unter Windows nur im Infobereich, nicht in der Taskleiste
+            .with_taskbar(cfg!(not(windows)));
+    }
+    // Läuft es schon, dessen Fenster zeigen statt ein zweites Overlay zu öffnen
+    #[cfg(windows)]
+    if !umgebung::eingebettet() && !fenster::erste_instanz(APP_NAME) {
+        return Ok(());
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Statt eframe::run_native: allein gleich, in der Umgebung als Tab

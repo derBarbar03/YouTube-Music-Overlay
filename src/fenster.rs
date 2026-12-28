@@ -91,15 +91,65 @@ fn hintere_kante(v: i32, rand: i32, grenze: i32) -> i32 {
 }
 
 #[cfg(windows)]
-pub use win::Fenster;
+pub use win::{erste_instanz, ist_sichtbar, schliessen, werkzeugfenster, zeigen, Fenster};
 
 #[cfg(windows)]
 mod win {
     use super::*;
     use std::ffi::c_void;
-    use windows::Win32::Foundation::{HWND, POINT, RECT};
+    use windows::core::{HSTRING, PCWSTR};
+    use windows::Win32::Foundation::{GetLastError, ERROR_ALREADY_EXISTS, HWND, LPARAM, POINT, RECT, WPARAM};
     use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromPoint, MonitorFromWindow, HMONITOR, MONITORINFO, MONITOR_DEFAULTTONEAREST};
-    use windows::Win32::UI::WindowsAndMessaging::{GetCursorPos, GetWindowRect, SetWindowPos, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER};
+    use windows::Win32::System::Threading::CreateMutexW;
+    use windows::Win32::UI::WindowsAndMessaging::{
+        FindWindowW, GetCursorPos, GetWindowLongPtrW, GetWindowRect, IsWindowVisible, PostMessageW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+        GWL_EXSTYLE, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, WM_CLOSE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+
+    fn hwnd(h: isize) -> HWND {
+        HWND(h as *mut c_void)
+    }
+
+    pub fn ist_sichtbar(h: isize) -> bool {
+        unsafe { IsWindowVisible(hwnd(h)) }.as_bool()
+    }
+
+    /// Ein- oder ausblenden, ohne den Fokus zu nehmen
+    pub fn zeigen(h: isize, an: bool) {
+        if an {
+            werkzeugfenster(h);
+        }
+        let _ = unsafe { ShowWindow(hwnd(h), if an { SW_SHOWNOACTIVATE } else { SW_HIDE }) };
+    }
+
+    /// Kein Eintrag in Taskleiste und Alt+Tab, nur das Symbol im Infobereich
+    pub fn werkzeugfenster(h: isize) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd(h), GWL_EXSTYLE);
+            let neu = (ex | WS_EX_TOOLWINDOW.0 as isize) & !(WS_EX_APPWINDOW.0 as isize);
+            if neu != ex {
+                SetWindowLongPtrW(hwnd(h), GWL_EXSTYLE, neu);
+            }
+        }
+    }
+
+    /// Normal schließen, eframe speichert dabei Position und Größe
+    pub fn schliessen(h: isize) {
+        let _ = unsafe { PostMessageW(Some(hwnd(h)), WM_CLOSE, WPARAM(0), LPARAM(0)) };
+    }
+
+    /// Läuft das Overlay schon? Dann dessen Fenster zeigen und `false` liefern.
+    pub fn erste_instanz(titel: &str) -> bool {
+        let name = HSTRING::from(format!("Local\\{}", titel.replace(' ', "")));
+        // Der Griff wird nie geschlossen, der Mutex lebt so lange wie der Prozess
+        if unsafe { CreateMutexW(None, false, &name) }.is_err() || unsafe { GetLastError() } != ERROR_ALREADY_EXISTS {
+            return true;
+        }
+        if let Ok(h) = unsafe { FindWindowW(PCWSTR::null(), &HSTRING::from(titel)) } {
+            zeigen(h.0 as isize, true);
+        }
+        false
+    }
 
     struct Zug {
         art: Art,
@@ -119,7 +169,11 @@ mod win {
         }
 
         fn hwnd(&self) -> HWND {
-            HWND(self.hwnd as *mut c_void)
+            hwnd(self.hwnd)
+        }
+
+        pub fn handle(&self) -> isize {
+            self.hwnd
         }
 
         /// Läuft gerade ein Zug, und welcher?

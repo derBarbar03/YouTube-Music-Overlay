@@ -5,7 +5,9 @@ Kleines Fenster, immer im Vordergrund, das das aktuelle Lied der YouTube-Music-A
 - **Verschieben**: irgendwo ins Fenster klicken und ziehen. Kein Andocken, kein Vollbild, das Fenster bleibt ganz auf dem Bildschirm und springt an nahe Ränder
 - **Größe**: an Rändern oder Ecken ziehen, der Inhalt skaliert mit
 - **Steuerung**: Maus über das Cover, dann Zurück, Wiedergabe/Pause, Weiter
-- **Schließen**: × oben rechts, erscheint bei Hover
+- **Tray**: kein Eintrag in der Taskleiste, nur ein Symbol im Infobereich. Linksklick blendet ein und aus, Rechtsklick öffnet das Menü mit Beenden
+- **Ausblenden**: × oben rechts, erscheint bei Hover
+- Ein zweiter Start öffnet kein zweites Overlay, sondern zeigt das laufende
 - Position und Größe bleiben beim nächsten Start erhalten
 
 ## Woher kommt das Lied?
