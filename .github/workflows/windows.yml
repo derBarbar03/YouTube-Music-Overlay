@@ -1,0 +1,55 @@
+# .github/workflows/windows.yml: baut die exe und veröffentlicht sie als Release.
+# Aus dem neuesten Release holt die App-Umgebung beim Start das Update.
+name: Windows
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+# Neuer Push auf einen Arbeitszweig bricht den alten Lauf ab, spart Minuten.
+# Auf dem Standard-Branch läuft jeder Lauf zu Ende, er legt das Release an.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_name != github.event.repository.default_branch }}
+
+jobs:
+  build:
+    runs-on: windows-latest
+    # Releases anlegen: Daraus holt die App-Umgebung die Updates
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+      - name: Tests
+        run: cargo test --locked
+      - name: Release-Build
+        run: cargo build --release --locked --bin youtube-music-overlay
+      - uses: actions/upload-artifact@v4
+        with:
+          name: youtube-music-overlay-windows
+          path: target/release/youtube-music-overlay.exe
+
+      - name: Release
+        # Auch von Hand über "Run workflow" auf dem Standard-Branch, etwa wenn ein Lauf ausgefallen ist
+        if: (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && github.ref_name == github.event.repository.default_branch
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NOTIZ: ${{ github.event.head_commit.message }}
+        run: |
+          tag="build-${{ github.run_number }}"
+          if gh release view "$tag" > /dev/null 2>&1; then gh release delete "$tag" --cleanup-tag --yes; fi
+          # Text: alle Commits seit dem letzten Release. Erste Zeile kurz für "Neu" in der App-Umgebung, darunter die Liste
+          vorher=$(gh release list --limit 1 --json tagName --jq '.[0].tagName // ""')
+          if [ -n "$vorher" ] && gh api "repos/$GITHUB_REPOSITORY/compare/$vorher...$GITHUB_SHA" --jq '.commits[].commit.message | split("\n")[0]' > titel.txt 2> /dev/null && [ -s titel.txt ]; then
+            NOTIZ="$(tac titel.txt | paste -sd '|' - | sed 's/|/ · /g')"$'\n\n'"$(tac titel.txt | sed 's/^/- /')"
+          fi
+          gh release create "$tag" target/release/youtube-music-overlay.exe \
+            --title "Build ${{ github.run_number }}" --notes "$NOTIZ" --target "$GITHUB_SHA" --latest
+          # Nur die letzten 5 Builds behalten
+          gh release list --limit 100 --json tagName --jq '.[5:][].tagName' | while read -r alt; do
+            gh release delete "$alt" --cleanup-tag --yes
+          done
